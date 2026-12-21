@@ -14,7 +14,7 @@ True to its name, Q2-Recap looks back at your week, your month, your last three 
 
 Download `recap.zip` from the [latest release](https://github.com/bryanmario/q2-recap/releases/latest), unzip it to the root of your card, and open **Library → Apps → Recap**. It needs Q2-Pod 2.0 or later.
 
-Turn the wheel or press Center to move through your story. Return takes you back.
+Swipe left or right to move through your story, or turn the wheel or press Center. Return takes you back.
 
 > **Disclaimer:** Q2-Recap runs great on my own Q2, but it is still new and needs more real-world listening to prove itself. Since the shortest recap covers a full week, it takes time to see every screen play out with real listening, so a few rough edges may still turn up. If you'd like more updates, feel free to fork it and improve it, as I have limited time.
 

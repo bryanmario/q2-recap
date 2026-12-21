@@ -30,7 +30,7 @@ Nothing leaves the Q2. Recap has no network code.
 bryanmario/q2-recap Recap
 ```
 
-**By hand:** download `recap.zip` from the [latest release](https://github.com/bryanmario/q2-recap/releases/latest) and unzip it to the root of the card, so the card has a `.recap` folder. The folder starts with a dot, so your computer may hide it.
+**By hand:** download `recap.zip` from the [latest release](https://github.com/bryanmario/q2-recap/releases/latest) and unzip it to the root of the card, so the card has a `.recap` folder. The folder starts with a dot, so your computer may hide it. The next time the Q2 reads the card, Q2 Pod moves the folder to `.q2/apps/recap`.
 
 Open it from **Library → Apps → Recap**.
 
@@ -46,15 +46,15 @@ Open it from **Library → Apps → Recap**.
 ## What It Reads and Writes
 
 - **Reads** Q2 Pod's listening log on the card (`.q2/data/scrobbler.log` and `scrobbler.log.sent`, or the older `.scrobbler.log`), and the covers in Q2 Pod's Cover Flow cache (`.coverflow`).
-- **Writes** only its saved pictures, in `.recap/userdata/`. Each Recap is nine PNG files, about 3 MB together. Watching the same time again replaces them.
+- **Writes** only its saved pictures, in its own folder on the card (`.q2/apps/recap/userdata/`). Each Recap is nine PNG files, about 3 MB together. Watching the same time again replaces them.
 - **Sends** nothing.
-- **Remove** in the App Store deletes the `.recap` folder, saved pictures included. Copy them off first if you want to keep them.
+- **Remove** in the App Store deletes Recap's folder, saved pictures included. Copy them off first if you want to keep them.
 
 It runs as an ordinary app, not as root.
 
 ## Good to Know
 
-- **Needs Q2 Pod 2.0 or later.**
+- **Needs Q2 Pod 2.0 or later.** It was checked with 2.0.6.
 - **Minutes are song lengths.** The log holds each song's length, not the seconds you heard, so a song counts in full once Q2 Pod has logged it.
 - **Some plays are not in the log.** Q2 Pod does not log a song with no artist tag, anything played with the date unset, or anything played in a Private Session.
 - **Covers come from Cover Flow.** An album shows its cover once Cover Flow has made one. Until then it shows a colored tile.
@@ -78,6 +78,6 @@ python3 tools/demo_card.py OUT_FOLDER       # a made-up year of listening to try
 
 Recap is MIT licensed. See [LICENSE](LICENSE).
 
-It follows the pattern of DiamondBond's [Buddy](https://github.com/DiamondBond/q2-fidget) (MIT): one C file, its own system calls, drawn straight to the screen. The letters are baked from Liberation Sans Bold (SIL Open Font License 1.1) and DejaVu Sans (Bitstream Vera license).
+It follows the pattern of DiamondBond's [Buddy](https://github.com/DiamondBond/q2-fidget) (MIT): one C file, its own system calls, drawn straight to the screen. The letters are baked from Liberation Sans Bold and Regular (SIL Open Font License 1.1).
 
-The pictures above use a made-up listening history. No one's real listening is shown.
+The pictures above use a made-up listening history. No one's real listening is shown. The album covers belong to their owners.

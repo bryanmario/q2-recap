@@ -70,6 +70,10 @@ def main():
     random.seed(11)
     order = SONGS[:]
     random.shuffle(order)
+    # the most played, in order, so the pictures lead with songs everyone knows; the rest fall as shuffled
+    lead = ['Here Comes the Sun', 'Billie Jean', 'Waterfalls', 'Purple Rain', 'I Wanna Dance with Somebody',
+            'Sir Duke', 'Dreams', 'Come Together', 'No Scrubs', 'Beat It', 'When Doves Cry', 'Like a Prayer']
+    order.sort(key=lambda s: lead.index(s[2]) if s[2] in lead else len(lead))
     # a few far ahead; the Beatles on top
     weights = [1.0 / (i + 2) ** 0.8 * (2.2 if s[0] == 'The Beatles' else 1) for i, s in enumerate(order)]
     lines = ['#AUDIOSCROBBLER/1.1', '#TZ/UTC', '#CLIENT/Q2 Pod']

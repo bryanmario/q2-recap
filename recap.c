@@ -1296,6 +1296,7 @@ static struct {
     int mode, sel, screen, end_sel, dirty, quit;
     int wheel;
     u32 wheel_ms;
+    int touch_x, touch_y, touching; /* where the finger went down, for a swipe */
     int save_at, saved, save_failed; /* the screens' pictures */
     u32 seconds[4];                  /* each time's listening, for the list */
     char title[4][28];
@@ -1498,9 +1499,15 @@ static void step(int d) { /* the wheel, a step on or back */
     if (U.mode == PICK) {
         if (U.sel + d >= 0 && U.sel + d < 4) U.sel += d;
     } else if (U.mode == SHOW) {
-        if (U.screen == SCREENS - 1 && U.end_sel + d >= 0 && U.end_sel + d < END_ROWS) U.end_sel += d;
-        else if (U.screen + d >= 0 && U.screen + d < SCREENS) U.screen += d, U.end_sel = 0;
+        /* the end holds: the wheel stays on its buttons, and only Watch Again goes back */
+        if (U.screen == SCREENS - 1) {
+            if (U.end_sel + d >= 0 && U.end_sel + d < END_ROWS) U.end_sel += d;
+        } else if (U.screen + d >= 0 && U.screen + d < SCREENS)
+            U.screen += d, U.end_sel = 0;
     }
+}
+static void swipe(int d) { /* a swipe left is the next screen, a swipe right the one before; not on the end */
+    if (U.mode == SHOW && U.screen < SCREENS - 1) step(d);
 }
 static void press(void) { /* Centre */
     U.dirty = 1;
@@ -1547,9 +1554,14 @@ static void input(const char *s, u32 ms) {
         int code = number(&r);
         if (what == 'd' && code == KEY_CENTER) press();
         if (what == 'u' && code == KEY_RETURN) back_out();
+    } else if (kind == 't' && what == 'd') {
+        U.touch_x = number(&r), U.touch_y = number(&r), U.touching = 1;
     } else if (kind == 't' && what == 'u') {
-        int x = number(&r), y = number(&r);
-        touch_up(x, y);
+        int x = number(&r), y = number(&r), dx = x - U.touch_x, dy = y - U.touch_y;
+        int moved = U.touching && dx * dx > 40 * 40 && dx * dx > dy * dy;
+        U.touching = 0;
+        if (moved) swipe(dx < 0 ? 1 : -1);
+        else touch_up(x, y);
     }
 }
 
@@ -1621,7 +1633,15 @@ int main(int argc, char **argv) {
     for (int s = 1; s < SCREENS; ++s) input("k d 218", 2200), ok &= U.screen == s;
     input("w -28", 3000);
     ok &= U.end_sel == 1;
-    input("t u 100 120", 3100); /* a tap on Watch Again */
+    input("w 28", 3010), input("w 28", 3300), input("w 28", 3600); /* back up past the top: the end holds */
+    ok &= U.screen == SCREENS - 1 && U.end_sel == 0;
+    input("t d 60 150", 3700), input("t u 300 150", 3710); /* a swipe right on the end: nothing */
+    ok &= U.screen == SCREENS - 1;
+    input("t d 100 120", 3800), input("t u 100 120", 3810); /* a tap on Watch Again */
+    ok &= U.mode == SHOW && U.screen == 0;
+    input("t d 300 150", 3900), input("t u 80 160", 3910); /* swipe left: on */
+    ok &= U.screen == 1;
+    input("t d 80 150", 4000), input("t u 300 140", 4010); /* swipe right: back */
     ok &= U.mode == SHOW && U.screen == 0;
     input("k u 170", 3200);
     ok &= U.mode == PICK && !U.quit;

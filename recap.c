@@ -393,6 +393,7 @@ static void load_log(void) {
 }
 
 /* ---- the numbers ---- */
+#define TOPS 25
 static struct {
     int kind; /* 0 week, 1 month, 2 three months, 3 the year */
     u32 from, to;
@@ -401,7 +402,7 @@ static struct {
     int have_prev;
     u32 bars[31], nbars, best;
     char bar_letters[31], best_text[48];
-    u32 top[5], top_plays[5], ntop;
+    u32 top[TOPS], top_plays[TOPS], ntop; /* the lists show five; the rest are for the backgrounds */
     char song_day[12];
     struct {
         u32 id, plays, song;
@@ -412,6 +413,7 @@ static struct {
     u32 album[3], nalbum;
     int knows_new; /* the log starts before the time counted */
     u32 new_artists, new_songs, songs, artists, streak;
+    u32 new_song; /* the most played song first heard in this time, or NONE */
     char streak_month[12];
 } R;
 
@@ -479,7 +481,7 @@ static void compute(void) {
     date_t t;
     R.plays = R.minutes = R.prev_minutes = R.ntop = R.nartist = R.nalbum = 0;
     R.have_prev = 0, R.streak = 0, R.new_artists = R.new_songs = R.songs = R.artists = 0;
-    R.song_day[0] = R.streak_month[0] = R.best_text[0] = 0;
+    R.song_day[0] = R.streak_month[0] = R.best_text[0] = 0, R.new_song = NONE;
     zero(R.bars, 31), zero(R.part, 4);
     R.nbars = R.kind == 3 ? 12 : R.kind == 2 ? 13 : R.kind == 1 ? 30 : 7;
     R.knows_new = L.nlisten && L.listen[0].when < R.from;
@@ -529,6 +531,7 @@ static void compute(void) {
         u32 v = L.plays[i], a = L.song[i].artist_id, al = L.song[i].album_id;
         if (!v) continue;
         ++R.songs, R.new_songs += L.first[i] >= R.from;
+        if (R.knows_new && L.first[i] >= R.from && (R.new_song == NONE || v > L.plays[R.new_song])) R.new_song = i;
         if (!L.aplays[a] || v > L.plays[L.abest[a]]) L.abest[a] = i;
         L.aplays[a] += v;
         if (al != NONE) {
@@ -538,7 +541,7 @@ static void compute(void) {
     }
     for (u32 a = 0; a < L.nartist; ++a)
         if (L.aplays[a]) ++R.artists, R.new_artists += L.afirst[a] >= R.from;
-    for (; R.ntop < 5; ++R.ntop) { /* the most played, an earlier one first among equals */
+    for (; R.ntop < TOPS; ++R.ntop) { /* the most played, an earlier one first among equals */
         u32 best = NONE;
         for (u32 i = 0; i < L.nsong; ++i) {
             if (!L.plays[i] || (best != NONE && L.plays[i] <= L.plays[best])) continue;
@@ -593,7 +596,6 @@ static void compute(void) {
 /* ---- drawing ---- */
 static u32 canvas_a[W * H], canvas_b[W * H], back[W * H];
 static u32 *cv = canvas_a;
-static int have_back;
 
 /* colour 0xAARRGGBB over the pixel, its alpha times cover of 255 */
 static void blend(u32 *d, u32 c, u32 cover) {
@@ -1021,13 +1023,15 @@ static void draw_cover(const char *artist, const char *album, int x, int y, int 
 }
 static void song_cover(u32 song, int x, int y, int side) { draw_cover(L.song[song].artist, L.song[song].album, x, y, side); }
 
-/* The picture behind every screen: the top song's cover onto a grid of 8 px cells, smoothed twice,
- * drawn back between the cells and dimmed. With no cover, a slope of the tile's colour. */
+/* The picture behind a screen: a song's cover onto a grid of 8 px cells, smoothed twice (make_grid),
+ * then drawn back between the cells and dimmed (paint_back). With no cover, a slope of the tile's
+ * colour. */
 #define GW 47
 #define GH 40
 #define DIM 112 /* of 256 */
-static void make_back(u32 song) {
-    static u16 g[GH][GW][3], t[GH][GW][3];
+typedef u16 grid_t[GH][GW][3];
+static void make_grid(grid_t g, u32 song) {
+    static grid_t t;
     static const u32 hue[] = { 0x4450d8, 0x1f9a45, 0xd81f4c, 0xe07a00, 0x9238cf, 0x0b84ab };
     int k = song != NONE ? cover(L.song[song].artist, L.song[song].album) : -1, side = k >= 0 ? covers[k].side : 0;
     u32 key = song != NONE ? fnv(fnv(FNV_SEED, L.song[song].artist, 1), L.song[song].album, 1) : 4, c = hue[key % 6];
@@ -1053,8 +1057,10 @@ static void make_back(u32 song) {
                             if (y >= 0 && y < GH && x >= 0 && x < GW) sum += g[y][x][ch], ++n;
                     t[j][i][ch] = (u16)(sum / n);
                 }
-        copy(g, t, sizeof g);
+        copy(g, t, sizeof t);
     }
+}
+static void paint_back(grid_t g) {
     for (int y = 0; y < H; ++y) {
         int gy = y * 32 - 128, j = gy < 0 ? 0 : gy >> 8, fy = gy < 0 ? 0 : gy & 255, j1 = j + 1 < GH ? j + 1 : GH - 1;
         if (j >= GH) j = j1 = GH - 1;
@@ -1070,7 +1076,62 @@ static void make_back(u32 song) {
             back[y * W + x] = px;
         }
     }
-    have_back = 1;
+}
+/* Whose cover is behind each screen. A screen that shows a cover has that one behind it: the top
+ * song's, the summary's and the end's the #1 song, the artists' the #1 artist's top song, the
+ * albums' the #1 album; the new finds' is the most played of them. The others (the start, the
+ * minutes, the top songs, when you listen) take the next most played songs whose albums no other
+ * screen has yet, so the colours change as you go. */
+static struct {
+    u32 song[SCREENS];
+    char made[SCREENS];
+    grid_t grid[SCREENS];
+    int on; /* the screen painted in back, or -1 */
+} B;
+static u32 album_of(u32 song) { return L.song[song].album_id != NONE ? L.song[song].album_id : 0x80000000u | song; }
+static void plan_backs(void) {
+    static const int others[] = { 0, 1, 3, 5, 7 };
+    u32 used[SCREENS], nused = 0, next = 1;
+    for (int k = 0; k < SCREENS; ++k) B.song[k] = NONE, B.made[k] = 0;
+    B.on = -1;
+    if (!R.ntop) return;
+    B.song[2] = B.song[8] = B.song[9] = R.top[0];
+    B.song[4] = R.nartist ? R.artist[0].song : R.top[0];
+    B.song[6] = R.nalbum ? L.lbest[R.album[0]] : R.top[0];
+    B.song[7] = R.new_song;
+    for (int k = 0; k < SCREENS; ++k)
+        if (B.song[k] != NONE) used[nused++] = album_of(B.song[k]);
+    for (u32 o = 0; o < sizeof others / sizeof *others; ++o) {
+        int k = others[o];
+        if (B.song[k] != NONE) continue;
+        B.song[k] = R.top[0]; /* too few albums in this time: the top song's again */
+        while (next < R.ntop) {
+            u32 song = R.top[next++], seen = 0;
+            for (u32 u = 0; u < nused; ++u) seen |= used[u] == album_of(song);
+            if (seen) continue;
+            B.song[k] = song, used[nused++] = album_of(song);
+            break;
+        }
+    }
+}
+/* back for this screen: its grid is made the first time, and painted when another's was there */
+static void screen_back(int k) {
+    if (B.on == k) return;
+    if (B.on >= 0 && B.song[B.on] == B.song[k]) {
+        B.on = k;
+        return;
+    }
+    int from = 0;
+    while (from < SCREENS && !(B.made[from] && B.song[from] == B.song[k])) ++from;
+    if (from == SCREENS) from = k, make_grid(B.grid[k], B.song[k]), B.made[k] = 1;
+    paint_back(B.grid[from]);
+    B.on = k;
+}
+static void plain_back(void) { /* the list of times, and nothing to show */
+    static grid_t g;
+    make_grid(g, NONE);
+    paint_back(g);
+    B.on = -1;
 }
 
 /* ---- the screens: the drawings' own numbers ---- */
@@ -1150,7 +1211,7 @@ static void song_screen(void) {
 }
 static void songs_screen(void) {
     char f[200], n[16];
-    int y0 = 62, rows = (int)R.ntop;
+    int y0 = 62, rows = R.ntop < 5 ? (int)R.ntop : 5;
     label("Your Top Songs", 46);
     glass(X0, y0 - YO, X1, 288 - YO, 12);
     for (int i = 0; i < rows; ++i) {
@@ -1323,6 +1384,7 @@ static void end_screen(void) {
 static void draw_show(int screen) {
     static void (*const draw[SCREENS])(void) = { open_screen, time_screen,   song_screen, songs_screen,   artists_screen,
                                                  clock_screen, albums_screen, new_screen,  summary_screen, end_screen };
+    screen_back(screen);
     copy(cv, back, sizeof back);
     draw[screen]();
     for (int k = 0; k < SCREENS; ++k) /* where you are */
@@ -1468,14 +1530,14 @@ static void save_step(void) {
 /* ---- moving about ---- */
 static void pick_open(void) {
     U.mode = PICK, U.dirty = 1;
-    make_back(NONE);
+    plain_back();
 }
 static void show_open(int kind) {
     if (!U.seconds[kind]) return;
     window(kind);
     compute();
     if (!R.plays) return;
-    make_back(R.top[0]);
+    plan_backs();
     U.mode = SHOW, U.screen = 0, U.end_sel = 0, U.dirty = 1;
     U.save_at = U.saved = U.save_failed = 0;
 }
@@ -1483,7 +1545,7 @@ static void start(void) {
     tz_init();
     L.now = p_now();
     load_log();
-    make_back(NONE);
+    plain_back();
     U.mode = EMPTY, U.dirty = 1;
     if (L.now < CLOCK_SET || !L.nlisten) return;
     for (int k = 0; k < 4; ++k) {
@@ -1612,6 +1674,7 @@ int main(int argc, char **argv) {
         show_open(k);
         if (U.mode != SHOW) continue;
         printf("kind %d: %u plays, %u minutes, %u songs, %u artists, streak %u\n", k, R.plays, R.minutes, R.songs, R.artists, R.streak);
+        for (int s = 0; s < SCREENS; ++s) printf("  %d: %s\n", s + 1, L.song[B.song[s]].album);
         for (int s = 0; s < SCREENS; ++s) {
             U.screen = s;
             if (s == SCREENS - 1)

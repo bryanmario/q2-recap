@@ -2190,10 +2190,23 @@ static void tick(void) {
     if (now / 60 != U.minute) U.minute = now / 60, L.now = now, U.dirty = 1;
 }
 
+/* The screen shows 16-bit colour: 32 levels of red and blue, 64 of green. What is left of a 24-bit pixel is
+ * dropped, and red, green and blue drop at different rows of a soft gradient, which shows as tinted stripes. So
+ * each pixel goes to one of the two levels it lies between, by its place on the screen, as often as it is near
+ * it: the eye sees the colour itself. A level of the screen's own stays as it is. */
+static u32 panel_px(u32 c, u32 x, u32 y) {
+    u32 f = ((x * 4398 + y * 383) & 0xffff) * 13564 >> 8 & 0xffff; /* of 65536, as many of each on every row */
+    u32 rb = (c & 0xff00ff) + (f >> 13) * 0x10001, g = (c & 0xff00) + ((65535 - f) >> 14 << 8);
+    u32 o = rb & 0x1000100, q = g & 0x10000; /* past white: white */
+    rb |= o - (o >> 8), g |= q - (q >> 8);
+    return (c & 0xff000000) | (rb & 0xf800f8) | (g & 0xfc00);
+}
+
 #ifdef HOST
 /* ---- the computer: every screen as a PNG, for a look without a Q2 ----
  *   recap-host OUT_DIR      with RECAP_ROOT the card's folder, RECAP_NOW the time, TZ the zone,
- *   RECAP_LIBRARY and RECAP_CONFIG the Q2's database.db and config.ini */
+ *   RECAP_LIBRARY and RECAP_CONFIG the Q2's database.db and config.ini; RECAP_PANEL=1 draws them in the
+ *   colours the Q2's screen shows */
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -2228,7 +2241,8 @@ static void shot(const char *dir, const char *name) {
     char path[400];
     draw();
     snprintf(path, sizeof path, "%s/%s.png", dir, name);
-    if (!png_write(canvas_a, H, path)) fprintf(stderr, "could not write %s\n", path);
+    for (u32 i = 0; i < W * H; ++i) canvas_b[i] = getenv("RECAP_PANEL") ? panel_px(canvas_a[i], i % W, i / W) : canvas_a[i];
+    if (!png_write(canvas_b, H, path)) fprintf(stderr, "could not write %s\n", path);
 }
 int main(int argc, char **argv) {
     const char *out = argc > 1 ? argv[1] : ".";
@@ -2499,7 +2513,7 @@ int main(int argc, char **argv) {
         for (int py = 0; py < W; ++py) {
             u32 *row = page + (unsigned)py * line;
             const u32 *src = canvas_a + (H - 1) * W + py;
-            for (int px = 0; px < H; ++px, src -= W) row[px] = *src;
+            for (int px = 0; px < H; ++px, src -= W) row[px] = panel_px(*src, (u32)py, (u32)(H - 1 - px));
         }
         var[5] = back_page;
         sc(SYS_ioctl, fb, FBIOPAN_DISPLAY, (long)var, 0, 0, 0);

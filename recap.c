@@ -1685,7 +1685,7 @@ static void summary_screen(void) {
 }
 
 /* ---- what is on screen ---- */
-enum { EMPTY, PICK, SHOW, SAVED, VIEW };
+enum { EMPTY, PICK, SHOW, SAVED, VIEW, LOADING };
 #define LIST_MAX 60
 typedef struct {
     int art;
@@ -1814,6 +1814,7 @@ static u32 pic[W * H]; /* the saved picture on show */
 static void draw(void) {
     if (U.mode == SHOW) draw_show(U.screen), bar("Recap", WHITE);
     else if (U.mode == PICK) draw_list("Recap");
+    else if (U.mode == LOADING) ground(), bar("Recap", INK), mid("Loading\xe2\x80\xa6", H / 2, 17, INK2, PLAIN);
     else if (U.mode == SAVED && U.nrow) draw_list("Saved Stats");
     else if (U.mode == SAVED) draw_message("Saved Stats", ART_SAVED, "No Saved Stats Yet", "Watch a Recap to save your stats.", 0);
     else if (U.mode == VIEW) {
@@ -2072,10 +2073,13 @@ static void show_open(int kind) {
     U.save_at = U.saved = U.save_failed = 0;
     lit_there();
 }
-static void start(void) {
+static void begin(void) { /* what the first picture needs */
     tz_init();
     L.now = p_now();
     settings_read();
+    U.mode = LOADING;
+}
+static void start(void) {
     load_log();
     U.mode = EMPTY, U.dirty = 1;
     if (L.now < CLOCK_SET || !L.nlisten) return;
@@ -2193,13 +2197,14 @@ static void tick(void) {
 /* The screen shows 16-bit colour: 32 levels of red and blue, 64 of green. What is left of a 24-bit pixel is
  * dropped, and red, green and blue drop at different rows of a soft gradient, which shows as tinted stripes. So
  * each pixel goes to one of the two levels it lies between, by its place on the screen, as often as it is near
- * it: the eye sees the colour itself. A level of the screen's own stays as it is. */
+ * it: the eye sees the colour itself. A level of the screen's own stays as it is.
+ * The top byte is how solid the pixel is (the screen's pixels are ARGB): always 255, or it can show black. */
 static u32 panel_px(u32 c, u32 x, u32 y) {
     u32 f = ((x * 4398 + y * 383) & 0xffff) * 13564 >> 8 & 0xffff; /* of 65536, as many of each on every row */
     u32 rb = (c & 0xff00ff) + (f >> 13) * 0x10001, g = (c & 0xff00) + ((65535 - f) >> 14 << 8);
     u32 o = rb & 0x1000100, q = g & 0x10000; /* past white: white */
     rb |= o - (o >> 8), g |= q - (q >> 8);
-    return (c & 0xff000000) | (rb & 0xf800f8) | (g & 0xfc00);
+    return 0xff000000u | (rb & 0xf800f8) | (g & 0xfc00);
 }
 
 #ifdef HOST
@@ -2251,6 +2256,8 @@ int main(int argc, char **argv) {
     L.library = getenv("RECAP_LIBRARY") ? getenv("RECAP_LIBRARY") : "";
     L.config = getenv("RECAP_CONFIG") ? getenv("RECAP_CONFIG") : "";
     U.app_dir = out;
+    begin();
+    shot(out, "loading");
     start();
     printf("%u listens, %u songs, %u artists, %u albums\n", L.nlisten, L.nsong, L.nartist, L.nalbum);
     if (U.mode == EMPTY) {
@@ -2286,6 +2293,7 @@ int main(int argc, char **argv) {
     shot(out, "saved");
     if (U.nrow) press(), pic_go(1), shot(out, "saved-picture"), back_out();
     back_out();
+    if (!U.seconds[3]) return 0; /* the year has no story to go through */
     /* the controls, as the Q2 sends them: down to the year, in, through to the end, and out */
     int ok = 1;
 #define CHECK(x) \
@@ -2448,19 +2456,36 @@ static const char *p_env(const char *name) {
     return 0;
 }
 
+static int fb;
+static unsigned var[40], stride, back_page; /* stride: a row of the screen, in pixels */
+static u32 *mem;
+static void show(void) { /* draw(), onto the page not on show, and that page on show */
+    draw();
+    /* turned clockwise onto the portrait panel: view (x, y) is panel (H-1-y, x) */
+    u32 *page = mem + back_page * stride;
+    for (int py = 0; py < W; ++py) {
+        u32 *row = page + (unsigned)py * stride;
+        const u32 *src = canvas_a + (H - 1) * W + py;
+        for (int px = 0; px < H; ++px, src -= W) row[px] = panel_px(*src, (u32)py, (u32)(H - 1 - px));
+    }
+    var[5] = back_page;
+    sc(SYS_ioctl, fb, FBIOPAN_DISPLAY, (long)var, 0, 0, 0);
+    back_page = back_page ? 0 : W;
+}
 int main(int argc, char **argv) {
     static char dir[200];
-    unsigned var[40], fix[17];
+    unsigned fix[17];
     env = argv + argc + 1; /* the environment, after argv's NULL */
-    int fb = (int)sc(SYS_open, (long)"/dev/fb0", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
+    fb = (int)sc(SYS_open, (long)"/dev/fb0", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
     if (fb < 0 || sc(SYS_ioctl, fb, FBIOGET_VSCREENINFO, (long)var, 0, 0, 0) ||
         sc(SYS_ioctl, fb, FBIOGET_FSCREENINFO, (long)fix, 0, 0, 0))
         return 1;
-    unsigned line = fix[11] / 4, y0 = var[5], back_page = y0 ? 0 : W; /* the player's other page */
+    unsigned y0 = var[5];
+    stride = fix[11] / 4, back_page = y0 ? 0 : W; /* the player's other page */
     /* the Q2's panel only: 320 x 375 portrait, 32 bpp, red at 16, two pages */
-    if (var[0] != H || var[1] != W || var[3] < 2 * W || var[6] != 32 || var[8] != 16 || line < H || 2 * W * line * 4 > fix[5])
+    if (var[0] != H || var[1] != W || var[3] < 2 * W || var[6] != 32 || var[8] != 16 || stride < H || 2 * W * stride * 4 > fix[5])
         return 1;
-    u32 *mem = (u32 *)sc(SYS_mmap, 0, (long)fix[5], 3, 1, fb, 0); /* RW, MAP_SHARED */
+    mem = (u32 *)sc(SYS_mmap, 0, (long)fix[5], 3, 1, fb, 0); /* RW, MAP_SHARED */
     if ((long)mem < 0 && (long)mem > -4096) return 1;
 
     struct {
@@ -2486,6 +2511,8 @@ int main(int argc, char **argv) {
     }
     U.app_dir = dir;
     L.root = "/mnt/mmc", L.library = "/mnt/data/database.db", L.config = "/mnt/data/config.ini";
+    begin();
+    show(); /* a long history takes a moment to read */
     start();
     U.minute = L.now / 60;
     while (!U.quit) {
@@ -2507,17 +2534,7 @@ int main(int argc, char **argv) {
             continue;
         }
         U.dirty = 0;
-        draw();
-        /* turned clockwise onto the portrait panel: view (x, y) is panel (H-1-y, x) */
-        u32 *page = mem + back_page * line;
-        for (int py = 0; py < W; ++py) {
-            u32 *row = page + (unsigned)py * line;
-            const u32 *src = canvas_a + (H - 1) * W + py;
-            for (int px = 0; px < H; ++px, src -= W) row[px] = panel_px(*src, (u32)py, (u32)(H - 1 - px));
-        }
-        var[5] = back_page;
-        sc(SYS_ioctl, fb, FBIOPAN_DISPLAY, (long)var, 0, 0, 0);
-        back_page = back_page ? 0 : W;
+        show();
     }
     if (var[5] != y0) var[5] = y0, sc(SYS_ioctl, fb, FBIOPAN_DISPLAY, (long)var, 0, 0, 0);
     sc(SYS_unlink, (long)INPUT_SOCK, 0, 0, 0, 0, 0);
